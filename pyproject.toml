@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chuk-mcp-code-raptor"
+version = "0.1.0"
+description = "MCP server for deep code intelligence — powered by RAPTOR hierarchical indexing and code property graphs"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Christopher Hay" }]
+dependencies = [
+    "chuk-mcp-server>=0.5",
+    "chuk-code-raptor>=0.1",
+    "pydantic>=2.0",
+    "tree-sitter-python>=0.23",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "pytest-cov>=4.1.0",
+    "ruff>=0.4",
+    "mypy>=1.8.0",
+    "bandit>=1.7.0",
+]
+embeddings-local = [
+    "sentence-transformers>=2.0",
+]
+embeddings-openai = [
+    "openai>=1.0",
+]
+summarization-anthropic = [
+    "anthropic>=0.30",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chuk_mcp_code_raptor"]
+
+[tool.uv.sources]
+chuk-code-raptor = { path = "../../../chuk-code-raptor", editable = true }
+chuk-mcp-server = { path = "../chuk-mcp-server", editable = true }
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
