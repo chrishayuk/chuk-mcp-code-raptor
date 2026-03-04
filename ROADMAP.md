@@ -115,25 +115,20 @@ No file exceeds ~300 lines. If it does, it has too many responsibilities. One mo
 
 ---
 
-## Design Decision: Pure Intelligence
+## Design Decision: Intelligence-First, Standalone-Ready
 
-This server only provides capabilities the client doesn't already have. Every MCP client (Claude Code, Cursor, etc.) already has:
+The core tools provide capabilities that no client has built-in — semantic search, dependency graphs, hierarchical context, AST-aware symbol lookup. Rich clients like Claude Code and Cursor already have file reading, grep, and shell access, so they only need the intelligence layer.
 
-- File reading/writing → `Read`, `Write`, `Edit`
-- Text search → `Grep`, `Glob`
-- Shell execution → `Bash`
-- Git operations → `Bash` with git commands
+But lightweight clients like **mcp-cli** have *no* built-in tools — they rely entirely on what the MCP server provides. For these clients, the server also offers basic code access tools (`read_file`, `list_files`, `search_text`) so the LLM can follow up on intelligence results by reading actual code.
 
-So we don't duplicate any of that. This server is **pure code intelligence**:
-
-| What clients have | What this server adds |
-|-------------------|----------------------|
-| Keyword search (grep) | **Semantic search** — "how does auth work" finds the right code across abstraction levels |
-| File reading | **Hierarchical context** — where a symbol sits in the architecture, what it affects |
-| Symbol grep | **AST-aware symbol lookup** — knows the difference between a class and a function with the same name |
-| Manual exploration | **Dependency graphs** — what imports what, blast radius analysis |
-| Nothing | **Project detection** — auto-detect language, framework, test runner |
-| Nothing | **Code outline** — symbols with signatures, line numbers, docstrings |
+| Capability | Intelligence tools (all clients) | Code access tools (standalone clients) |
+|---|---|---|
+| Find code by meaning | `search_semantic` | — |
+| Find symbols by name | `find_symbol`, `find_references` | — |
+| Understand architecture | `get_context`, `get_dependencies` | — |
+| Read actual code | — | `read_file` |
+| Browse file tree | — | `list_files` |
+| Text search (grep) | — | `search_text` |
 
 When the client edits a file, it calls `reindex_file` to keep the index current. Or file watching (Phase 3) handles it automatically.
 
@@ -141,7 +136,15 @@ When the client edits a file, it calls `reindex_file` to keep the index current.
 
 ## The Tool Surface
 
-9 tools across 4 groups.
+13 tools across 6 groups.
+
+### Session — Project Selection (1 tool)
+
+| Tool | Input | Output | Maps To |
+|------|-------|--------|---------|
+| `set_project` | `project_path?` | files indexed, chunks created, duration | `initialize_state()` pipeline |
+
+The `set_project` tool must be called before any other tool. If `project_path` is omitted, it falls back to the `CODE_RAPTOR_PROJECT` environment variable. Calling with a new path re-indexes; calling with the same path is a no-op.
 
 ### Orient — Project Awareness (2 tools)
 
@@ -154,7 +157,7 @@ When the client edits a file, it calls `reindex_file` to keep the index current.
 
 | Tool | Input | Output | Maps To |
 |------|-------|--------|---------|
-| `search_semantic` | `query`, `max_results?`, `token_budget?`, `level?` | ranked results with score, summary, file_path, search_method | `RaptorBuilder.intelligent_search()` |
+| `search_semantic` | `query`, `max_results?`, `token_budget?` | ranked results with score, summary, file_path, search_method | `RaptorBuilder.intelligent_search()` |
 | `find_symbol` | `name`, `kind?` | matching symbols with file paths and line numbers | AST-based chunk store query |
 | `find_references` | `symbol_name`, `file_path?` | everywhere that symbol is used | `CPG.get_neighbors()` + `get_impact_set()` |
 
@@ -164,6 +167,16 @@ When the client edits a file, it calls `reindex_file` to keep the index current.
 |------|-------|--------|---------|
 | `get_context` | `target` (symbol or file) | hierarchy path, related components, dependencies, impact scope | `RaptorBuilder.get_hierarchical_context()` |
 | `get_dependencies` | `target` (file or symbol) | imports/uses and imported-by/used-by (directed graph) | `CPG` edge traversal |
+
+### Code Access — Standalone Client Support (3 tools)
+
+| Tool | Input | Output | Maps To |
+|------|-------|--------|---------|
+| `read_file` | `path`, `start_line?`, `end_line?` | file contents with line numbers | Direct file read within `target_repo` |
+| `list_files` | `path?`, `pattern?` | file tree with sizes and types | Directory walk within `target_repo` |
+| `search_text` | `pattern`, `path?`, `max_results?` | matching lines with file paths and line numbers | Text search (grep-like) within `target_repo` |
+
+These tools exist for lightweight MCP clients (like mcp-cli) that don't have built-in file access. Rich clients like Claude Code can ignore them — they have better native equivalents. All three are **read-only** and scoped to the active project directory.
 
 ### Maintenance — Index Management (2 tools)
 
@@ -176,9 +189,10 @@ When the client edits a file, it calls `reindex_file` to keep the index current.
 
 - **Every search tool accepts a token budget.** The agent says "give me the best context in 2000 tokens" and gets curated results, not a firehose.
 - **Structured output everywhere.** `get_outline` returns typed symbol objects. `find_references` returns locations with relationship types.
-- **RAPTOR level is implicit, not explicit.** "How does the processing system work?" routes to architecture level. "Show me the cache TTL logic" routes to chunk level. But expose `level` as an optional override.
-- **All intelligence tools are read-only.** Marked with `readOnlyHint=True`. The client does all mutation.
-- **Maintenance tools are idempotent.** Calling `reindex` twice gives the same result. Safe to retry.
+- **RAPTOR level is implicit, not explicit.** "How does the processing system work?" routes to architecture level. "Show me the cache TTL logic" routes to chunk level.
+- **All intelligence and code access tools are read-only.** Marked with `readOnlyHint=True`. The client does all mutation.
+- **Code access tools are sandboxed.** All paths resolve within `target_repo` — no escape to parent directories.
+- **Session and maintenance tools are idempotent.** Calling `set_project` or `reindex` twice gives the same result. Safe to retry.
 
 ---
 
@@ -202,9 +216,11 @@ src/chuk_mcp_code_raptor/
 │   ├── understand.py      # HierarchyContext, DependencyGraph
 │   └── maintenance.py     # ReindexResult, FileReindexResult
 ├── tools/                 # Tool handlers (pure async functions)
+│   ├── session.py         # set_project
 │   ├── orient.py          # get_project_info, get_outline
 │   ├── find.py            # search_semantic, find_symbol, find_references
 │   ├── understand.py      # get_context, get_dependencies
+│   ├── code_access.py     # read_file, list_files, search_text (Phase 1.6)
 │   └── maintenance.py     # reindex, reindex_file
 ├── indexing/              # Index pipeline
 │   ├── pipeline.py        # Orchestration: scan → chunk → embed → build
@@ -267,7 +283,67 @@ src/chuk_mcp_code_raptor/
 - [x] Indexing pipeline: scan → chunk → embed → RAPTOR tree → CPG
 - [x] All 9 tools returning real, structured results
 - [x] Integration test: index a small repo, run all tools, verify output
-- [ ] Test with Claude Code as the client (stdio mode)
+- [x] Test with Claude Code as the client (stdio mode)
+
+---
+
+### Phase 1.5 — MCP Client Integration ✅
+**Goal:** Server works end-to-end with mcp-cli and other MCP clients. Interactive project selection, proper stdio transport, JSON-RPC compatibility.
+
+**Work:**
+
+1. **STDIO transport fix** — switched from `ChukMCPServer().run()` (HTTP default) to framework-level `run(transport="stdio")`, matching the pattern in `chuk-mcp-open-meteo`. Suppressed logging in stdio mode to avoid corrupting the JSON-RPC stream.
+
+2. **`set_project` tool** — interactive project selection within a session. Eliminates the need to configure `target_repo` at startup. Falls back to `CODE_RAPTOR_PROJECT` environment variable.
+
+3. **`console_scripts` entry point** — `chuk-mcp-code-raptor` command registered in `pyproject.toml` for clean `uv run` invocation.
+
+4. **JSON-RPC type coercion** — fixed `search_semantic` crash where `max_results` and `token_budget` arrived as strings from JSON-RPC but `chuk_code_raptor` does integer division internally.
+
+5. **Example configs** — `examples/mcp_config.json` with installed, dev, uv, and env-var variants.
+
+**Deliverables:**
+- [x] `server.py` rewritten to match working open-meteo pattern (stdio default, log suppression)
+- [x] `set_project` tool with env var fallback (`CODE_RAPTOR_PROJECT`)
+- [x] `[project.scripts]` entry point for `chuk-mcp-code-raptor` command
+- [x] `search_semantic` int coercion fix for JSON-RPC string params
+- [x] `examples/mcp_config.json` with 4 config variants
+- [x] Tested with mcp-cli: 10 tools discovered, `set_project` + `find_symbol` + `get_dependencies` chain working
+- [x] 104 tests passing, `make check` clean (lint, typecheck, security, tests)
+
+---
+
+### Phase 1.6 — Code Access Tools
+**Goal:** Standalone MCP clients (mcp-cli, custom agents) can read code, browse files, and text-search without needing their own filesystem tools. The LLM can follow up on intelligence results by reading the actual code.
+
+**Why:** Phase 1.5 testing with mcp-cli revealed that the LLM could find symbols and understand structure, but couldn't read file contents. It gave generic advice ("it is likely dedicated to...") instead of specific code-level answers. Rich clients like Claude Code don't need these tools — they have `Read`, `Grep`, `Glob` built in — but lightweight clients have nothing.
+
+**Work:**
+
+1. **`read_file` tool** (`tools/code_access.py`)
+   - Read file contents within the active project, with optional line range (`start_line`, `end_line`)
+   - Returns content with line numbers, language detection, file size
+   - Path sandboxed to `target_repo` — no directory traversal escape
+
+2. **`list_files` tool**
+   - List files and directories within the active project
+   - Optional `path` (subdirectory) and `pattern` (glob filter, e.g. `*.py`)
+   - Returns file tree with sizes, types, and relative paths
+   - Respects exclude patterns from config (`.git`, `node_modules`, etc.)
+
+3. **`search_text` tool**
+   - Grep-like text search across the project
+   - Input: `pattern` (text or regex), optional `path` (scope), optional `max_results`
+   - Returns matching lines with file paths, line numbers, and surrounding context
+   - Complements `search_semantic` — exact text matches vs meaning-based matches
+
+**Deliverables:**
+- [ ] `tools/code_access.py` with 3 read-only tools
+- [ ] Path sandboxing utility (reuse `resolve_repo_path`, add escape detection)
+- [ ] Pydantic models for tool outputs (`FileContent`, `FileTree`, `TextSearchResult`)
+- [ ] Exclude pattern support (skip `.git`, `node_modules`, binary files)
+- [ ] Integration tests for all 3 tools
+- [ ] Tested end-to-end with mcp-cli: LLM reads code after `find_symbol`, gives specific answers
 
 ---
 
@@ -352,6 +428,11 @@ Phase 0 (scaffold) ✅
     ▼
 Phase 1 (working intelligence) ✅
     │
+    ▼
+Phase 1.5 (MCP client integration) ✅
+    │
+    ├──▶ Phase 1.6 (code access tools) ──── next up
+    │
     ├──▶ Phase 2 (LLM summaries) ──── can start in parallel
     │
     ▼
@@ -361,11 +442,15 @@ Phase 3 (file watching + persistence)
 Phase 4 (production hardening)
 ```
 
+Phase 1.6 and Phase 2 are independent and can be built in parallel.
+
 ---
 
 ## Success Criteria
 
 **Phase 1 shipped:** An agent connects via stdio, indexes a repo, and `search_semantic` returns results that understand the codebase hierarchy — "how does auth work" finds the auth module, not just files containing the word "auth".
+
+**Phase 1.6 shipped:** An mcp-cli user asks "how does error handling work in this codebase?" and the LLM chains `search_semantic` → `read_file` to find patterns, read the actual implementation, and give specific, code-level answers — not generic advice.
 
 **Phase 3 shipped:** The server starts in seconds on warm repos. The agent edits files with its own tools and the index stays current via file watching. No manual `reindex_file` needed.
 

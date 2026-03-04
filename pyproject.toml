@@ -16,6 +16,9 @@ dependencies = [
     "tree-sitter-python>=0.23",
 ]
 
+[project.scripts]
+chuk-mcp-code-raptor = "chuk_mcp_code_raptor.server:main"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",

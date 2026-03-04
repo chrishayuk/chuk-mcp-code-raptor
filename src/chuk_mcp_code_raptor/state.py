@@ -8,6 +8,8 @@ with a custom config.
 from __future__ import annotations
 
 import logging
+import os
+from pathlib import Path
 
 from chuk_mcp_code_raptor.config import ServerConfig
 from chuk_mcp_code_raptor.indexing.providers.embeddings import EmbeddingProvider
@@ -21,6 +23,8 @@ from chuk_mcp_code_raptor.protocols import (
 )
 
 logger = logging.getLogger(__name__)
+
+ENV_PROJECT_PATH = "CODE_RAPTOR_PROJECT"
 
 
 class ServerState:
@@ -126,11 +130,33 @@ _state: ServerState | None = None
 
 
 def get_state() -> ServerState:
-    """Return the initialized server state. Raises if not yet initialized."""
+    """Return the initialized server state. Raises if no project has been set."""
     if _state is None:
-        msg = "Server state not initialized — call initialize_state() at startup"
-        raise RuntimeError(msg)
+        env_path = os.environ.get(ENV_PROJECT_PATH)
+        if env_path:
+            raise RuntimeError(
+                f"{ENV_PROJECT_PATH} is set but state not initialized yet — call set_project first"
+            )
+        raise RuntimeError(
+            "No project set — call the set_project tool first, "
+            f"or set the {ENV_PROJECT_PATH} environment variable"
+        )
     return _state
+
+
+def has_state() -> bool:
+    """Check whether a project has been initialized."""
+    return _state is not None
+
+
+def get_env_project_path() -> Path | None:
+    """Return the project path from the environment, if set."""
+    raw = os.environ.get(ENV_PROJECT_PATH)
+    if raw:
+        p = Path(raw).expanduser().resolve()
+        if p.is_dir():
+            return p
+    return None
 
 
 async def initialize_state(config: ServerConfig) -> ServerState:

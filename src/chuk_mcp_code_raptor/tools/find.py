@@ -46,8 +46,8 @@ async def search_semantic(
     raw = await run_sync(
         state.raptor_builder.intelligent_search,
         query,
-        max_results,
-        token_budget,  # maps to max_tokens param
+        int(max_results),
+        int(token_budget),
     )
     result = search_dict_to_semantic_search_result(query, raw)
     return result.model_dump_json()

@@ -1,0 +1,33 @@
+{
+  "servers": {
+    "code-raptor": {
+      "command": "chuk-mcp-code-raptor",
+      "type": "stdio",
+      "description": "Code intelligence MCP server — call set_project to choose a repo"
+    },
+    "code-raptor-dev": {
+      "command": "python",
+      "args": ["-m", "chuk_mcp_code_raptor"],
+      "env": {
+        "PYTHONPATH": "${HOME}/chris-source/chuk-ai/mcp-servers/chuk-mcp-code-raptor/src",
+        "PYTHONUNBUFFERED": "1"
+      },
+      "type": "stdio",
+      "description": "Code Raptor MCP server (development mode)"
+    },
+    "code-raptor-uv": {
+      "command": "uv",
+      "args": ["run", "--directory", "/Users/christopherhay/chris-source/chuk-ai/mcp-servers/chuk-mcp-code-raptor", "chuk-mcp-code-raptor"],
+      "type": "stdio",
+      "description": "Code Raptor MCP server via uv"
+    },
+    "code-raptor-auto": {
+      "command": "chuk-mcp-code-raptor",
+      "env": {
+        "CODE_RAPTOR_PROJECT": "/path/to/your/repo"
+      },
+      "type": "stdio",
+      "description": "Code Raptor with auto-project via env var — set_project still overrides"
+    }
+  }
+}

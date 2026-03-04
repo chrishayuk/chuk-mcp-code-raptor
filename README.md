@@ -22,38 +22,44 @@ Every MCP client (Claude Code, Cursor, etc.) already has file reading, text sear
 
 ## Tools
 
-9 tools across 4 groups. All return structured Pydantic JSON, not raw file contents.
+10 tools across 5 groups. All return structured Pydantic JSON, not raw file contents.
 
-### Orient — Project Awareness
+### Session — Project Selection (1 tool)
+
+| Tool | Description |
+|---|---|
+| `set_project` | Set the active project directory and build the index. Falls back to `CODE_RAPTOR_PROJECT` env var if no path given. Must be called before other tools. |
+
+### Orient — Project Awareness (2 tools)
 
 | Tool | Description |
 |---|---|
 | `get_project_info` | Detect language, framework, package manager, test framework, entry points |
 | `get_outline` | Show symbols in a file or directory with line numbers, signatures, docstrings |
 
-### Find — Search & Discovery
+### Find — Search & Discovery (3 tools)
 
 | Tool | Description |
 |---|---|
-| `search_semantic` | Semantic code search across RAPTOR hierarchy levels. Supports `max_results`, `token_budget`, `level` |
+| `search_semantic` | Semantic code search across RAPTOR hierarchy levels. Supports `max_results`, `token_budget` |
 | `find_symbol` | Find a class, function, or method by name. Optional `kind` filter |
 | `find_references` | Find everywhere a symbol is used — imports, calls, data flow |
 
-### Understand — Context & Relationships
+### Understand — Context & Relationships (2 tools)
 
 | Tool | Description |
 |---|---|
 | `get_context` | Hierarchical context — where a symbol sits in the architecture, related components, impact scope |
 | `get_dependencies` | Import and data-flow graph — what a symbol depends on and what depends on it |
 
-### Maintenance — Index Management
+### Maintenance — Index Management (2 tools)
 
 | Tool | Description |
 |---|---|
 | `reindex` | Full index rebuild after major changes |
 | `reindex_file` | Incremental update after editing a single file |
 
-All intelligence tools are **read-only** (`readOnlyHint=True`). Maintenance tools are **idempotent** (`idempotentHint=True`).
+All intelligence tools are **read-only** (`readOnlyHint=True`). Session and maintenance tools are **idempotent** (`idempotentHint=True`).
 
 ## Installation
 
@@ -90,6 +96,28 @@ pip install "chuk-mcp-code-raptor[summarization-anthropic]"
 
 ## Usage
 
+### With mcp-cli (uv)
+
+Add to your `server_config.json` or `~/.mcp.json`:
+
+```json
+{
+  "servers": {
+    "code-raptor": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/chuk-mcp-code-raptor", "chuk-mcp-code-raptor"],
+      "type": "stdio"
+    }
+  }
+}
+```
+
+Then in the chat, call `set_project` to choose a codebase:
+
+```
+💬 You: set_project to /path/to/my/repo then tell me the architecture
+```
+
 ### With Claude Desktop
 
 Add to your Claude Desktop configuration:
@@ -101,15 +129,16 @@ Add to your Claude Desktop configuration:
 {
   "mcpServers": {
     "code-raptor": {
-      "command": "python",
-      "args": ["-m", "chuk_mcp_code_raptor"],
+      "command": "chuk-mcp-code-raptor",
       "env": {
-        "TARGET_REPO": "/path/to/your/project"
+        "CODE_RAPTOR_PROJECT": "/path/to/your/project"
       }
     }
   }
 }
 ```
+
+With `CODE_RAPTOR_PROJECT` set, call `set_project()` (no argument) to auto-initialize from the env var.
 
 ### Standalone
 
@@ -217,6 +246,7 @@ src/chuk_mcp_code_raptor/
 │   ├── understand.py        # HierarchyContext, DependencyGraph
 │   └── maintenance.py       # ReindexResult, FileReindexResult
 ├── tools/                   # Tool handlers (pure async functions)
+│   ├── session.py           # set_project
 │   ├── orient.py            # get_project_info, get_outline
 │   ├── find.py              # search_semantic, find_symbol, find_references
 │   ├── understand.py        # get_context, get_dependencies
@@ -258,6 +288,7 @@ See [ROADMAP.md](ROADMAP.md) for the full phased delivery plan.
 
 - **Phase 0** — Scaffold (complete)
 - **Phase 1** — Working Intelligence (complete)
+- **Phase 1.5** — MCP Client Integration (complete)
 - **Phase 2** — LLM Summarization
 - **Phase 3** — File Watching & Persistence
 - **Phase 4** — Production Hardening
